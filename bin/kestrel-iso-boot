@@ -276,7 +276,7 @@ if [[ -n ${GPU_MODE:-} && $GPU_MODE != off ]]; then
       t=$(date +%H:%M:%S)
       m=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null)
       u=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null)
-      q=$(nvidia-smi 2>/dev/null | awk -F'|' '/qemu-system/ {gsub(/ /,"",$NF); print $NF}' | tail -1)
+      q=$(nvidia-smi 2>/dev/null | awk '/qemu-system/ {match($0,/qemu-system-x86_64[ ]+([0-9]+MiB)/,a); if (length(a[1])) print a[1]}' | tail -1)
       echo "$t|$m|$u|qemu:${q:-none}" >>"$VRAM_LOG"
       sleep 1
     done
