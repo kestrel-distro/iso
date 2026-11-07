@@ -239,6 +239,20 @@ case "$GPU_MODE" in
     display_args=(-device "virtio-vga-gl,$gpu_opts" -vga none "${display[@]}")
     mem_args=(-object memory-backend-memfd,id=mem1,size=8192M)
     machine_opts+=",memory-backend=mem1"
+    # Virtual GPU resource accounting: QEMU trace gives resource create
+    # (dimensions/blob size) and unref; a parser derives active bytes.
+    # This is guest-requested resource bytes, not host VRAM residency.
+    VM_TRACE_LOG="$VM_LOG_DIR/kestrel-$NAME-$VM_STAMP-virtiogpu.trace"
+    VRAM_LOG="$VM_LOG_DIR/kestrel-$NAME-$VM_STAMP-vram.log"
+    trace_args=(
+      -trace "enable=virtio_gpu_cmd_res_create_2d"
+      -trace "enable=virtio_gpu_cmd_res_create_3d"
+      -trace "enable=virtio_gpu_cmd_res_create_blob"
+      -trace "enable=virtio_gpu_cmd_res_unref"
+      -trace "file=$VM_TRACE_LOG"
+    )
+    echo "  virtual-gpu trace: $VM_TRACE_LOG"
+    echo "  host vram sample:  $VRAM_LOG"
     ;;
   *)
     die "unknown --gpu: $GPU_MODE (use virgl|venus|drm|off)"
@@ -249,6 +263,25 @@ if ((NO_SSH)); then
   net_args=(-netdev user,id=net0)
 else
   net_args=(-netdev "user,id=net0,hostfwd=tcp::$SSH_PORT-:22")
+fi
+
+# Host-side GPU memory sampler. The guest has no NVIDIA driver, so this is the
+# only real VRAM readout available; it is host-wide, not per-guest package.
+trace_args=()
+VRAM_PID=cleanup-vram
+vram_stop() { kill "$VRAM_PID" 2>/dev/null; [[ $VRAM_PID == cleanup-vram ]] || wait "$VRAM_PID" 2>/dev/null; }
+trap vram_stop EXIT
+if [[ -n ${GPU_MODE:-} && $GPU_MODE != off ]]; then
+  (
+    while :; do
+      t=$(date +%H:%M:%S)
+      m=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null)
+      u=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null)
+      q=$(nvidia-smi 2>/dev/null | awk -F'|' '/qemu-system/ {gsub(/ /,"",$NF); print $NF}' | tail -1)
+      echo "$t|$m|$u|qemu:${q:-none}"
+      sleep 1
+    done
+  ) & VRAM_PID=$!
 fi
 
 # Boot from ISO before we've installed, then boot from drive after
@@ -263,6 +296,7 @@ qemu-system-x86_64 \
   -drive file="$ISO",media=cdrom,if=none,format=raw,id=cdrom0 \
   -device ide-cd,drive=cdrom0,bootindex=2 \
   "${display_args[@]}" \
+  "${trace_args[@]}" \
   -serial "file:$VM_SERIAL_LOG" \
   -D "$VM_QEMU_LOG" \
   -virtfs local,path="$VM_LOG_DIR",mount_tag=kestrel_host_logs,security_model=none \

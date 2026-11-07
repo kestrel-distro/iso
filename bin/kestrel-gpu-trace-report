@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Parse a QEMU virtio-gpu trace into active virtual-GPU resource bytes.
+
+Trace events (from /usr/share/qemu/trace-events-all):
+  virtio_gpu_cmd_res_create_2d(res,fmt,w,h)
+  virtio_gpu_cmd_res_create_3d(res,fmt,w,h,d)
+  virtio_gpu_cmd_res_create_blob(res,size)
+  virtio_gpu_cmd_res_unref(res)
+
+Resource id may appear as hex (0x1) or decimal (1). Unknown formats count by
+8-bit channels with 4 bytes per pixel default and a warning count.
+"""
+import re
+import sys
+
+BPP = {}
+for f in ("B8G8R8A8", "B8G8R8X8", "A8R8G8B8", "X8R8G8B8", "A8B8G8R8", "X8B8G8R8",
+          "R8G8B8A8", "R8G8B8X8", "ABGR8888", "XBGR8888", "RGBA8888", "RGBX8888",
+          "BGRA8888", "BGRX8888", "ARGB8888", "XRGB8888"):
+    BPP[f] = 4
+for f in ("RGB565", "BGR565"):
+    BPP[f] = 2
+for f in ("R8", "A8", "NV12", "YUV420"):
+    BPP[f] = 1
+
+
+def name_bytes(fmt, w, h, d):
+    m = re.search(r"(?:0x)?([0-9a-fA-F]+)_(UNORM|SNORM|UFLOAT|SFLOAT|UINT|SINT)", fmt)
+    if m:
+        base = m.group(1)
+        return w * h * d * BPP.get(base, 4), base not in BPP
+    return w * h * d * 4, True
+
+
+def main(path):
+    active = {}
+    high = 0
+    high_t = ""
+    peak_res = (0, 0)
+    unknown_fmt = False
+    creates = 0
+    blobs = 0
+    timeline = []
+    res_by_last = {}  # res -> bytes for peak single resource
+
+    for line in open(path, errors="replace"):
+        t = re.search(r"@ *([0-9]+\.?[0-9]*)", line)
+        ts = t.group(1) if t else "?"
+        m2 = re.search(r"create_2d\(res ([0-9x]+), fmt ([^,()]+), w (\d+), h (\d+)", line)
+        m3 = re.search(r"create_3d\(res ([0-9x]+), fmt ([^,()]+), w (\d+), h (\d+), d (\d+)", line)
+        mb = re.search(r"create_blob\(res ([0-9x]+), size (\d+)", line)
+        mu = re.search(r"unref\(res ([0-9x]+)", line)
+        key = lambda s: int(s, 16 if s.startswith("0x") else 10)
+        if m2:
+            r, f, w, h = key(m2.group(1)), m2.group(2), int(m2.group(3)), int(m2.group(4))
+            b, unk = name_bytes(f, w, h, 1)
+            unknown_fmt |= unk
+            active[r] = b
+            creates += 1
+        elif m3:
+            r, f = key(m3.group(1)), m3.group(2)
+            w, h, d = int(m3.group(3)), int(m3.group(4)), int(m3.group(5))
+            b, unk = name_bytes(f, w, h, d)
+            unknown_fmt |= unk
+            active[r] = b
+            creates += 1
+        elif mb:
+            r = key(mb.group(1))
+            sz = int(mb.group(2))
+            active[r] = sz
+            blobs += 1
+        elif mu:
+            r = key(mu.group(1))
+            active.pop(r, None)
+        else:
+            continue
+        total = sum(active.values())
+        timeline.append((ts, total))
+        if total > high:
+            high = total
+            high_t = ts
+            biggest = max(active.items(), key=lambda kv: kv[1])
+            peak_res = (biggest[1], len(active))
+
+    print(f"trace: {path}")
+    print(f"create events: {creates} (blob: {blobs})")
+    print(f"active resources at end: {len(active)}")
+    print(f"high-water total: {high / 1024 / 1024:.1f} MiB at t={high_t}s "
+          f"(peak single resource {peak_res[0] / 1024 / 1024:.1f} MiB)")
+    print(f"final active: {sum(active.values()) / 1024 / 1024:.1f} MiB")
+    if not timeline:
+        print("no events parsed")
+        return
+    first, last = timeline[0][0], timeline[-1][0]
+    print(f"window t={first}s..{last}s, {len(timeline)} samples")
+    if len(sys.argv) > 2 and sys.argv[2] == "csv":
+        for ts, b in timeline:
+            print(f"{ts},{b}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(f"usage: {sys.argv[0]} <qemu-virtiogpu.trace> [csv]")
+    main(sys.argv[1])

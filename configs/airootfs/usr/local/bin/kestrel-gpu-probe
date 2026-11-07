@@ -59,6 +59,8 @@ fi
 say "vulkaninfo"
 if command -v vulkaninfo >/dev/null; then
   run_user vulkaninfo --summary
+  say "vulkaninfo full (memory heaps/extension check)"
+  run_user vulkaninfo
 else
   echo "vulkaninfo: not installed" >>"$out"
 fi
