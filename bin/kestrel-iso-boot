@@ -267,7 +267,6 @@ fi
 
 # Host-side GPU memory sampler. The guest has no NVIDIA driver, so this is the
 # only real VRAM readout available; it is host-wide, not per-guest package.
-trace_args=()
 VRAM_PID=cleanup-vram
 vram_stop() { kill "$VRAM_PID" 2>/dev/null; [[ $VRAM_PID == cleanup-vram ]] || wait "$VRAM_PID" 2>/dev/null; }
 trap vram_stop EXIT
