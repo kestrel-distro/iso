@@ -213,6 +213,18 @@ if [[ -f "$source_pkg_list" ]] && grep -qvE '^[[:space:]]*(#|$)' "$source_pkg_li
   useradd -m builduser 2>/dev/null || true
   echo "builduser ALL=(ALL) NOPASSWD: ALL" >>/etc/sudoers
   echo "Defaults:builduser !syslog" >>/etc/sudoers
+  # Release keys a source repository signs its tarball with. makepkg verifies
+  # in builduser's keyring, which starts empty, so import them before building.
+  source_keys="$build_cache_dir/airootfs/usr/share/kestrel/install/kestrel-source.keys"
+  if [[ -f $source_keys ]]; then
+    while IFS= read -r key; do
+      [[ -z $key || $key == \#* ]] && continue
+      echo "Importing source signing key: $key"
+      su - builduser -c "gpg --batch --keyserver hkps://keys.openpgp.org --recv-keys '$key'" \
+        || su - builduser -c "gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys '$key'" \
+        || echo "warning: could not import $key; a signed tarball will fail to verify"
+    done < <(grep -vE '^[[:space:]]*(#|$)' "$source_keys")
+  fi
   mkdir -p "$aur_repo"
   chown builduser:builduser "$aur_repo"
 
@@ -244,6 +256,24 @@ if [[ -f "$source_pkg_list" ]] && grep -qvE '^[[:space:]]*(#|$)' "$source_pkg_li
     pkgbuild_dir="$src_dir/packaging/local"
     [[ -d $pkgbuild_dir ]] || pkgbuild_dir="$src_dir"
     [[ -n "$sub" ]] && pkgbuild_dir="$src_dir/$sub"
+    # The Kestrel library rebuilds track upstream tags, but the remote recipe
+    # lags a release. Bump the shared Hypr stack here so the ISO builds
+    # against the versions the Arch packages now expect (hyprgraphics 0.7's
+    # libhyprgraphics.so=6-64 is what hyprtoolkit 0.7 links).
+    case "$name" in
+      hyprgraphics-kestrel)
+        sed -i -e 's/^pkgver=.*/pkgver=0.7.0/'           -e "s/^sha256sums=.*/sha256sums=('fea19225b0bf46912e8a78f3ab35aa1680f5517c6c207b997ac4b4f088de1a02')/"           -e 's/libhyprgraphics.so=5-64/libhyprgraphics.so=6-64/' \
+          "$pkgbuild_dir/PKGBUILD"
+        ;;
+      hyprutils-kestrel)
+        sed -i -e 's/^pkgver=.*/pkgver=0.14.4/'           -e "s/^sha256sums=.*/sha256sums=('f8097938eee51ef82db73ff884f5b0780c251ef1a3c3ea28da0c19d2408013db')/" \
+          "$pkgbuild_dir/PKGBUILD"
+        ;;
+      hyprcursor-kestrel)
+        sed -i -e 's/^pkgver=.*/pkgver=0.1.14/'           -e "s/^sha256sums=.*/sha256sums=('f835995a1225ab169723d5e4e7510e31231dbb3048c4da6de6f6a51794e4cb38')/" \
+          "$pkgbuild_dir/PKGBUILD"
+        ;;
+    esac
     chown -R builduser:builduser "$src_dir"
     su - builduser -c "cd '$pkgbuild_dir' && PKGDEST='$aur_repo' makepkg -s -f --noconfirm --nocheck"
     printf '%s\n' "$rev" >"$marker"
