@@ -234,8 +234,18 @@ for pkg in qt6-multimedia-6.12.0-1-x86_64.pkg.tar.zst qt6-multimedia-ffmpeg-6.12
            qt6-quick3d-6.12.0-1-x86_64.pkg.tar.zst; do
   [[ -f $pinned_repo/$pkg ]] && continue
   sub=${pkg:0:1}
-  curl -fsSL "$archive_qt/$sub/$pkg" -o "$pinned_repo/$pkg" ||
-    echo "could not fetch pinned $pkg" >&2
+  # The archive occasionally answers with a truncated body; a corrupt package
+  # only shows up later as a failed pacstrap transaction, so validate here.
+  for attempt in 1 2 3; do
+    if curl -fsSL --retry 3 "$archive_qt/$sub/$pkg" -o "$pinned_repo/$pkg.tmp" &&
+      zstd -t "$pinned_repo/$pkg.tmp" >/dev/null 2>&1; then
+      mv "$pinned_repo/$pkg.tmp" "$pinned_repo/$pkg"
+      break
+    fi
+    rm -f "$pinned_repo/$pkg.tmp"
+    echo "retrying pinned $pkg (attempt $attempt)" >&2
+  done
+  [[ -f $pinned_repo/$pkg ]] || { echo "could not fetch pinned $pkg" >&2; exit 1; }
 done
 if compgen -G "$pinned_repo/qt6-declarative-6.12.0-*.pkg.tar.zst" >/dev/null; then
   repo-add -q "$pinned_repo/pinned.db.tar.gz" "$pinned_repo/"*.pkg.tar.zst
