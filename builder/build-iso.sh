@@ -220,6 +220,12 @@ fi
 # base is built from the 6.12.0 fork: quickshell dies at startup with an
 # undefined QObjectPrivate symbol under a mismatched pair. Pin the declarative
 # build that matches the base from the cached package.
+#
+# qt6-multimedia has the same constraint: a 6.12.1 build against the 6.12.0
+# base loads its plugin and then fails on the private-API symbol, which takes
+# down every surface that plays video (the wallpaper backdrop, music panels).
+# It is not in the container's package cache, so fetch the matching pair from
+# the Arch archive.
 pinned_repo="$build_work_dir/pinned-repo"
 rm -rf "$pinned_repo"
 mkdir -p "$pinned_repo"
@@ -228,8 +234,15 @@ for pkg in /var/cache/pacman/pkg/qt6-declarative-6.12.0-*.pkg.tar.zst; do
   cp "$pkg" "$pinned_repo/"
 done
 shopt -u nullglob
+archive_qt="https://archive.archlinux.org/packages"
+for pkg in qt6-multimedia-6.12.0-1-x86_64.pkg.tar.zst qt6-multimedia-ffmpeg-6.12.0-1-x86_64.pkg.tar.zst; do
+  [[ -f $pinned_repo/$pkg ]] && continue
+  sub=${pkg:0:1}
+  curl -fsSL "$archive_qt/$sub/$pkg" -o "$pinned_repo/$pkg" ||
+    echo "could not fetch pinned $pkg" >&2
+done
 if compgen -G "$pinned_repo/qt6-declarative-6.12.0-*.pkg.tar.zst" >/dev/null; then
-  repo-add -q "$pinned_repo/pinned.db.tar.gz" "$pinned_repo/"qt6-declarative-6.12.0-*.pkg.tar.zst
+  repo-add -q "$pinned_repo/pinned.db.tar.gz" "$pinned_repo/"*.pkg.tar.zst
   if ! grep -q '^\[pinned\]' "$build_cache_dir/pacman.conf"; then
     sed -i "1i [pinned]\nSigLevel = Optional TrustAll\nServer = file://$pinned_repo" "$build_cache_dir/pacman.conf"
   fi
