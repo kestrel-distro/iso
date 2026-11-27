@@ -205,6 +205,25 @@ if [[ -f "$aur_pkg_list" ]] && grep -qvE '^[[:space:]]*(#|$)' "$aur_pkg_list"; t
     >>"$build_cache_dir/pacman.conf"
 fi
 
+# qt6-declarative 6.12.1 moved the Qt private-API tag, while the Kestrel Qt
+# base is built from the 6.12.0 fork: quickshell dies at startup with an
+# undefined QObjectPrivate symbol under a mismatched pair. Pin the declarative
+# build that matches the base from the cached package.
+pinned_repo="$build_work_dir/pinned-repo"
+rm -rf "$pinned_repo"
+mkdir -p "$pinned_repo"
+shopt -s nullglob
+for pkg in /var/cache/pacman/pkg/qt6-declarative-6.12.0-*.pkg.tar.zst; do
+  cp "$pkg" "$pinned_repo/"
+done
+shopt -u nullglob
+if compgen -G "$pinned_repo/qt6-declarative-6.12.0-*.pkg.tar.zst" >/dev/null; then
+  repo-add -q "$pinned_repo/pinned.db.tar.gz" "$pinned_repo/"qt6-declarative-6.12.0-*.pkg.tar.zst
+  if ! grep -q '^\[pinned\]' "$build_cache_dir/pacman.conf"; then
+    sed -i "1i [pinned]\nSigLevel = Optional TrustAll\nServer = file://$pinned_repo" "$build_cache_dir/pacman.conf"
+  fi
+fi
+
 # Build packages Kestrel ships from source (a git repository rather than the
 # AUR) into the same build-time repo. Format: name=git-url. The recipe is the
 # repository's local PKGBUILD, which builds the checked-out tree itself.

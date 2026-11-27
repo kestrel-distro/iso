@@ -181,11 +181,15 @@ VM_LOG_DIR="${KESTREL_VM_LOG_DIR:-$HOME/.cache/kestrel/vm-logs}"
 mkdir -p "$VM_LOG_DIR"
 VM_STAMP="$(date +%Y%m%d-%H%M%S)"
 VM_SERIAL_LOG="$VM_LOG_DIR/kestrel-$NAME-$VM_STAMP-serial.log"
+VM_MONITOR_SOCKET="$VM_LOG_DIR/kestrel-$NAME-$VM_STAMP-monitor.sock"
+VM_SERIAL_SOCKET="$VM_LOG_DIR/kestrel-$NAME-$VM_STAMP-serial.sock"
 VM_QEMU_LOG="$VM_LOG_DIR/kestrel-$NAME-$VM_STAMP-qemu.log"
 echo "VM instance: $NAME"
 echo "VM disk: $DISK"
 echo "VM logs:"
 echo "  serial: $VM_SERIAL_LOG"
+echo "  monitor: $VM_MONITOR_SOCKET"
+echo "  serial socket: $VM_SERIAL_SOCKET"
 echo "  qemu:   $VM_QEMU_LOG"
 echo "  share:  $VM_LOG_DIR (guest mounts it at /mnt/kestrel-host-logs)"
 if ((NO_SSH)); then
@@ -203,10 +207,15 @@ machine_opts="q35,accel=kvm"
 mem_args=()
 case "$GPU_MODE" in
   off | "")
-    if [[ ${KESTREL_VM_GL:-0} == 1 ]]; then
-      display_args=(-device virtio-vga-gl -display gtk,gl=on,grab-on-hover=on)
+    # A plain VGA adapter (bochs) renders through llvmpipe with linear scanout,
+    # which is the reliable path for a software Wayland session in QEMU when
+    # the host's GL cannot back virtio-gpu-gl.
+    if [[ -n ${KESTREL_VM_VGA:-} ]]; then
+      display_args=(-vga "$KESTREL_VM_VGA" -display gtk,grab-on-hover=off)
+    elif [[ ${KESTREL_VM_GL:-0} == 1 ]]; then
+      display_args=(-device virtio-vga-gl -display gtk,gl=on,grab-on-hover=off)
     else
-      display_args=(-device virtio-vga -display gtk,gl=off,grab-on-hover=on)
+      display_args=(-device virtio-vga -display gtk,gl=off,grab-on-hover=off)
     fi
     ;;
   virgl | venus | drm)
@@ -215,7 +224,7 @@ case "$GPU_MODE" in
         display=(-display egl-headless)
         ;;
       gtk)
-        display=(-display gtk,gl=on,grab-on-hover=on)
+        display=(-display gtk,gl=on,grab-on-hover=off)
         ;;
       sdl)
         display=(-display sdl,gl=on)
@@ -296,10 +305,12 @@ qemu-system-x86_64 \
   -device ide-cd,drive=cdrom0,bootindex=2 \
   "${display_args[@]}" \
   "${trace_args[@]}" \
-  -serial "file:$VM_SERIAL_LOG" \
+  -chardev "socket,id=ser0,path=$VM_SERIAL_SOCKET,server=on,wait=off,logfile=$VM_SERIAL_LOG" \
+  -serial chardev:ser0 \
+  -monitor "unix:$VM_MONITOR_SOCKET,server,nowait" \
   -D "$VM_QEMU_LOG" \
   -virtfs local,path="$VM_LOG_DIR",mount_tag=kestrel_host_logs,security_model=none \
-  -usb -device usb-tablet \
+  -usb -device usb-kbd -device usb-tablet \
   "${net_args[@]}" \
   -device virtio-net-pci,netdev=net0 \
   -boot menu=on
