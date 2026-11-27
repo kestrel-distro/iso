@@ -22,6 +22,10 @@ Options:
   --reuse           reuse this instance's disk (same as the positional 'reuse')
   --gpu MODE        test GPU path: virgl|venus|drm|off (default: off)
   --gpu-display D   display backend for --gpu: egl-headless|gtk|sdl
+  --grab MODE       pointer/keyboard grab: hover|click|off (default: hover)
+  --input-passthrough
+                    hand a real keyboard and mouse to the guest through evdev,
+                    so host shortcuts (SUPER+...) reach the guest too
   --prepare         create the disk and OVMF vars, then exit without booting
   -h, --help        show this help
 
@@ -38,6 +42,8 @@ NO_SSH=0
 PREPARE=0
 GPU_MODE="${KESTREL_VM_GPU:-off}"
 GPU_DISPLAY="${KESTREL_VM_GPU_DISPLAY:-egl-headless}"
+GRAB="${KESTREL_VM_GRAB:-hover}"
+INPUT_PASSTHROUGH="${KESTREL_VM_INPUT:-}"
 
 while (( $# > 0 )); do
   case "$1" in
@@ -72,6 +78,15 @@ while (( $# > 0 )); do
       [[ -n ${2:-} ]] || die "--gpu-display needs a value"
       GPU_DISPLAY=$2
       shift 2
+      ;;
+    --grab)
+      [[ -n ${2:-} ]] || die "--grab needs a value"
+      GRAB=$2
+      shift 2
+      ;;
+    --input-passthrough)
+      INPUT_PASSTHROUGH="passthrough"
+      shift
       ;;
     -h | --help)
       usage
@@ -197,7 +212,19 @@ if ((NO_SSH)); then
 else
   echo "VM SSH: ssh -p $SSH_PORT root@localhost (after installing openssh)"
 fi
-echo "VM input: hover the window to grab the keyboard and mouse; Ctrl+Alt+G releases."
+case "$GRAB" in
+  hover) echo "VM input: hovering the window grabs the keyboard and mouse; Ctrl+Alt+G releases." ;;
+  click) echo "VM input: click inside the window to grab the keyboard and mouse; Ctrl+Alt+G releases." ;;
+  off) echo "VM input: no pointer grab; the window must be focused for keys to reach the guest." ;;
+esac
+echo "VM input: SUPER chords stay with the host compositor; use --input-passthrough for those."
+
+case "$GRAB" in
+  hover) grab_opt="on" ;;
+  click) grab_opt="off" ;;
+  off) grab_opt="off" ;;
+  *) die "unknown --grab: $GRAB (use hover|click|off)" ;;
+esac
 
 # Path A GPU probe. This is not passthrough: virglrenderer/Venus translate
 # guest GL/Vulkan to the host NVIDIA driver. Keep 2D as the default; the modes
@@ -211,11 +238,11 @@ case "$GPU_MODE" in
     # which is the reliable path for a software Wayland session in QEMU when
     # the host's GL cannot back virtio-gpu-gl.
     if [[ -n ${KESTREL_VM_VGA:-} ]]; then
-      display_args=(-vga "$KESTREL_VM_VGA" -display gtk,grab-on-hover=off)
+      display_args=(-vga "$KESTREL_VM_VGA" -display "gtk,grab-on-hover=$grab_opt,show-cursor=on")
     elif [[ ${KESTREL_VM_GL:-0} == 1 ]]; then
-      display_args=(-device virtio-vga-gl -display gtk,gl=on,grab-on-hover=off)
+      display_args=(-device virtio-vga-gl -display "gtk,gl=on,grab-on-hover=$grab_opt,show-cursor=on")
     else
-      display_args=(-device virtio-vga -display gtk,gl=off,grab-on-hover=off)
+      display_args=(-device virtio-vga -display "gtk,gl=off,grab-on-hover=$grab_opt,show-cursor=on")
     fi
     ;;
   virgl | venus | drm)
@@ -224,7 +251,7 @@ case "$GPU_MODE" in
         display=(-display egl-headless)
         ;;
       gtk)
-        display=(-display gtk,gl=on,grab-on-hover=off)
+        display=(-display "gtk,gl=on,grab-on-hover=$grab_opt,show-cursor=on")
         ;;
       sdl)
         display=(-display sdl,gl=on)
@@ -267,6 +294,26 @@ case "$GPU_MODE" in
     die "unknown --gpu: $GPU_MODE (use virgl|venus|drm|off)"
     ;;
 esac
+
+# evdev passthrough. A Wayland host compositor consumes its own keybinds before
+# any client sees them, and a client cannot take an exclusive keyboard grab, so
+# SUPER chords never reach a guest window no matter which display backend is in
+# use. Handing QEMU the input devices themselves is the only path that works:
+# the host stops seeing those devices while the guest holds them, and Ctrl+Ctrl
+# hands them back. Opt-in, because it takes the user's own keyboard away.
+input_args=()
+if [[ $INPUT_PASSTHROUGH == passthrough ]]; then
+  kbd_dev="${KESTREL_VM_KBD_DEV:-$(ls -1 /dev/input/by-id/*-event-kbd 2>/dev/null | head -1)}"
+  mouse_dev="${KESTREL_VM_MOUSE_DEV:-$(ls -1 /dev/input/by-id/*-event-mouse 2>/dev/null | head -1)}"
+  [[ -n $kbd_dev && -r $kbd_dev ]] ||
+    die "no readable keyboard for passthrough; set KESTREL_VM_KBD_DEV=/dev/input/by-id/..."
+  input_args+=(-object "input-linux,id=kestrel-kbd,evdev=$kbd_dev,grab_all=on,repeat=on")
+  if [[ -n $mouse_dev && -r $mouse_dev ]]; then
+    input_args+=(-object "input-linux,id=kestrel-mouse,evdev=$mouse_dev,grab_all=on,repeat=on")
+  fi
+  echo "  input passthrough: $kbd_dev${mouse_dev:+ + $mouse_dev}"
+  echo "  Ctrl+Ctrl releases the devices back to the host; Ctrl+R the guest keeps them grabbed."
+fi
 
 if ((NO_SSH)); then
   net_args=(-netdev user,id=net0)
@@ -311,6 +358,7 @@ qemu-system-x86_64 \
   -D "$VM_QEMU_LOG" \
   -virtfs local,path="$VM_LOG_DIR",mount_tag=kestrel_host_logs,security_model=none \
   -usb -device usb-kbd -device usb-tablet \
+  "${input_args[@]}" \
   "${net_args[@]}" \
   -device virtio-net-pci,netdev=net0 \
   -boot menu=on

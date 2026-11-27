@@ -72,6 +72,17 @@ else
 fi
 rm -rf "$build_cache_dir/airootfs/usr/share/kestrel/.git"
 
+# Ryoku.Blobs is a C++ QML module, so it cannot be shipped as source: the
+# installed system has no toolchain. The Orpheus bar (barStyle "orpheus")
+# imports it, and without it Scene.qml fails to load and the bar silently
+# disappears, so build it into the live rootfs here.
+if [[ -x "$build_cache_dir/airootfs/usr/share/kestrel/packaging/build-ryoku-blobs.sh" ]]; then
+  pacman --noconfirm --needed --quiet -S cmake make qt6-base qt6-shadertools qt6-declarative >/dev/null
+  BLOBS_BUILD_DIR="$build_work_dir/ryoku-blobs" \
+    "$build_cache_dir/airootfs/usr/share/kestrel/packaging/build-ryoku-blobs.sh" \
+    "$build_cache_dir/airootfs/usr/share/kestrel"
+fi
+
 # Download and verify the Node.js binary for the offline install.
 NODE_DIST_URL="https://nodejs.org/dist/latest"
 NODE_SHASUMS=$(curl -fsSL "$NODE_DIST_URL/SHASUMS256.txt")
