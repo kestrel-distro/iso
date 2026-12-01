@@ -231,7 +231,8 @@ done
 shopt -u nullglob
 archive_qt="https://archive.archlinux.org/packages"
 for pkg in qt6-multimedia-6.12.0-1-x86_64.pkg.tar.zst qt6-multimedia-ffmpeg-6.12.0-1-x86_64.pkg.tar.zst \
-           qt6-quick3d-6.12.0-1-x86_64.pkg.tar.zst; do
+           qt6-quick3d-6.12.0-1-x86_64.pkg.tar.zst \
+           qt6-svg-6.12.0-1-x86_64.pkg.tar.zst; do
   [[ -f $pinned_repo/$pkg ]] && continue
   sub=${pkg:0:1}
   # The archive occasionally answers with a truncated body; a corrupt package
