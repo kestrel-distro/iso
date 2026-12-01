@@ -38,3 +38,7 @@ done
 if [[ ! -e /boot/initramfs-linux.img ]]; then
   /usr/bin/mkinitcpio -P
 fi
+
+# Upstream package documentation is a quarter of a gigabyte of the live image
+# and nobody reads it from a USB stick; the manual and the man pages stay.
+find /usr/share/doc -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
