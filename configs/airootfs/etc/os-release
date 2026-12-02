@@ -1,0 +1,12 @@
+NAME="Kestrel"
+PRETTY_NAME="Kestrel Linux"
+ID=kestrel
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;176;64;64"
+HOME_URL="https://kestrel.dev/"
+DOCUMENTATION_URL="https://github.com/kestrel-distro/kestrel"
+SUPPORT_URL="https://github.com/kestrel-distro/kestrel/issues"
+BUG_REPORT_URL="https://github.com/kestrel-distro/kestrel/issues"
+PRIVACY_POLICY_URL="https://github.com/kestrel-distro/kestrel"
+LOGO=kestrel

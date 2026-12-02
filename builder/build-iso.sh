@@ -88,6 +88,15 @@ echo "$NODE_SHA $build_work_dir/$NODE_FILENAME" | sha256sum -c - || {
   echo "ERROR: Node.js checksum verification failed!"
   exit 1
 }
+# Material Symbols Rounded is the shell's icon face (components/MaterialIcon.qml
+# renders ligatures). Without it every icon paints its ligature name as text:
+# "close" on notifications, "content_paste" on the clipboard.
+MATERIAL_SYMBOLS_URL="https://github.com/google/material-design-icons/raw/master/variablefont/MaterialSymbolsRounded%5BFILL%2CGRAD%2Copsz%2Cwght%5D.ttf"
+curl -fsSL "$MATERIAL_SYMBOLS_URL" -o "$build_work_dir/MaterialSymbolsRounded.ttf"
+mkdir -p "$build_cache_dir/airootfs/usr/share/fonts/material-symbols"
+cp "$build_work_dir/MaterialSymbolsRounded.ttf" \
+  "$build_cache_dir/airootfs/usr/share/fonts/material-symbols/MaterialSymbolsRounded.ttf"
+
 mkdir -p "$build_cache_dir/airootfs/opt/packages/"
 cp "$build_work_dir/$NODE_FILENAME" "$build_cache_dir/airootfs/opt/packages/"
 
@@ -293,6 +302,15 @@ if [[ -f "$source_pkg_list" ]] && grep -qvE '^[[:space:]]*(#|$)' "$source_pkg_li
       && compgen -G "$aur_repo/$name-[0-9]*.pkg.tar.zst" >/dev/null \
       && [[ -f $marker && $(<"$marker") == "$rev" ]]; then
       echo "Using cached source package: $name ($rev)"
+      if ! pacman -U --noconfirm --needed "$aur_repo/$name"-[0-9]*.pkg.tar.zst >/dev/null 2>&1; then
+      # A -kestrel package replaces the Arch one by a different name, so pacman
+      # reports a file conflict instead of upgrading. Drop the Arch package
+      # (the container is disposable) and retry.
+      case "$name" in
+        qt6-base-kestrel) pacman -Rdd --noconfirm qt6-base >/dev/null 2>&1 || true ;;
+      esac
+      pacman -U --noconfirm --needed "$aur_repo/$name"-[0-9]*.pkg.tar.zst >/dev/null 2>&1 || true
+    fi
       printf '%s\n' "$name" >>"$build_cache_dir/packages.x86_64"
       compgen -G "$aur_repo/$name-headers-*.pkg.tar.zst" >/dev/null &&
         printf '%s\n' "$name-headers" >>"$build_cache_dir/packages.x86_64"
@@ -325,6 +343,12 @@ if [[ -f "$source_pkg_list" ]] && grep -qvE '^[[:space:]]*(#|$)' "$source_pkg_li
     esac
     chown -R builduser:builduser "$src_dir"
     su - builduser -c "cd '$pkgbuild_dir' && PKGDEST='$aur_repo' makepkg -s -f --noconfirm --nocheck"
+    # Install what was just built into this container before the next package.
+    # A package that links its dependency from the Arch repos instead of the
+    # Kestrel build ends up with the wrong soname/symbol set: quickshell linked
+    # Arch's qt6-base 6.12.1 while the ISO shipped Kestrel's 6.12.0 and died on
+    # QMenu::resizeEvent. Installing each build keeps the chain consistent.
+    pacman -U --noconfirm --needed "$aur_repo/$name"-[0-9]*.pkg.tar.zst >/dev/null 2>&1 || true
     printf '%s\n' "$rev" >"$marker"
     rm -rf "$src_dir"
     printf '%s\n' "$name" >>"$build_cache_dir/packages.x86_64"

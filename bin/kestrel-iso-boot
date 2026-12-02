@@ -242,7 +242,14 @@ case "$GPU_MODE" in
     elif [[ ${KESTREL_VM_GL:-0} == 1 ]]; then
       display_args=(-device virtio-vga-gl -display "gtk,gl=on,grab-on-hover=$grab_opt,show-cursor=on")
     else
-      display_args=(-device virtio-vga -display "gtk,gl=off,grab-on-hover=$grab_opt,show-cursor=on")
+      # The adapter's EDID fixes the guest's preferred mode. Without xres/yres a
+      # virtual session comes up at the QEMU default 1280x800 no matter what the
+      # panel offers, which is not a useful desktop to look at.
+      vga_device="virtio-vga"
+      if [[ -n ${KESTREL_VM_RES:-} ]]; then
+        vga_device="virtio-vga,xres=${KESTREL_VM_RES%%x*},yres=${KESTREL_VM_RES##*x}"
+      fi
+      display_args=(-device "$vga_device" -display "gtk,gl=off,grab-on-hover=$grab_opt,show-cursor=on")
     fi
     ;;
   virgl | venus | drm)
