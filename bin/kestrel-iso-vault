@@ -1,4 +1,8 @@
 #!/bin/bash
+# Source of truth: https://github.com/kestrel-distro/vault (bin/kestrel-iso-vault).
+# The copy in the ISO builder is kept so an image can always be built from a
+# checkout; once kestrel-vault is packaged, this file becomes a thin exec of the
+# installed tool.
 
 # kestrel-iso-vault: embed a LUKS2-encrypted folder ("vault") into a Kestrel ISO.
 #
