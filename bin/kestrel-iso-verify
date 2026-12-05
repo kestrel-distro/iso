@@ -1,0 +1,101 @@
+#!/bin/bash
+
+# kestrel:summary=Check a built ISO against the shell source it claims to ship
+# kestrel:args=[iso]
+
+# An ISO is only as good as the shell inside it: a build that raced a source
+# edit, or a release cut from an older work dir, boots with a desktop that does
+# not match the tree it was built from. This compares the shell tree inside the
+# ISO's root squashfs with the checkout, so "are my fixes in the image?" is one
+# command instead of a boot.
+#
+# Usage:
+#   kestrel-iso-verify                     # newest ISO in the release dir
+#   kestrel-iso-verify path/to/file.iso
+#   kestrel-iso-verify --list              # only name the drift
+
+set -euo pipefail
+
+kestrel_root="${KESTREL_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+source_shell="$kestrel_root/kestrel/shell"
+release_dir="${KESTREL_ISO_RELEASE_DIR:-/data/kestrel-iso/release}"
+list_only=0
+
+args=()
+for arg in "$@"; do
+  case $arg in
+  --list) list_only=1 ;;
+  -h | --help)
+    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    exit 0
+    ;;
+  *) args+=("$arg") ;;
+  esac
+done
+
+iso="${args[0]:-}"
+if [[ -z $iso ]]; then
+  iso=$(ls -t "$release_dir"/*.iso 2>/dev/null | head -1)
+fi
+[[ -f $iso ]] || {
+  echo "no ISO to verify (looked in $release_dir)" >&2
+  exit 1
+}
+[[ -d $source_shell ]] || {
+  echo "no shell source at $source_shell" >&2
+  exit 1
+}
+
+for tool in 7z unsquashfs awk; do
+  command -v "$tool" >/dev/null || {
+    echo "missing tool: $tool" >&2
+    exit 1
+  }
+done
+
+work=$(mktemp -d)
+trap 'chmod -R u+rwX "$work" 2>/dev/null; rm -rf "$work" 2>/dev/null' EXIT
+
+echo "ISO:    $iso"
+echo "source: $source_shell"
+
+# The squashfs sits inside the ISO at arch/<arch>/airootfs.sfs.
+sfs_rel=$(7z l "$iso" 2>/dev/null | awk '$NF ~ /airootfs\.sfs$/ {print $NF}' | head -1)
+[[ -n $sfs_rel ]] || {
+  echo "no airootfs.sfs inside the ISO" >&2
+  exit 1
+}
+7z x -y -o"$work" "$iso" "$sfs_rel" >/dev/null
+
+# Pull only the shell tree; the rest of the root is not what this checks.
+unsquashfs -d "$work/root" -f "$work/$sfs_rel" "usr/share/kestrel/shell" >/dev/null 2>&1 || true
+iso_shell="$work/root/usr/share/kestrel/shell"
+[[ -d $iso_shell ]] || {
+  echo "the ISO has no /usr/share/kestrel/shell" >&2
+  exit 1
+}
+
+# Compressed caches and generated state are not source.
+excludes=(--exclude='*.pyc' --exclude='__pycache__' --exclude='.git')
+
+report="$work/drift.txt"
+diff -rq "${excludes[@]}" "$iso_shell" "$source_shell" >"$report" 2>&1 || true
+
+changed=$(grep -c '^Files .* differ$' "$report" || true)
+only_iso=$(grep -c '^Only in .*: ' "$report" || true)
+missing=$(grep -c "^Only in $source_shell" "$report" || true)
+
+if [[ -s $report ]]; then
+  echo
+  echo "drift: the ISO shell does not match this checkout"
+  sed -e "s|$iso_shell|iso:/usr/share/kestrel/shell|g" \
+      -e "s|$source_shell|src:|g" "$report" | sort | head -40
+  total=$(wc -l <"$report")
+  ((total > 40)) && echo "… $((total - 40)) more"
+  echo
+  echo "RESULT: STALE — $changed differ, $only_iso only-in-image, $missing only-in-source"
+  exit 1
+fi
+
+echo
+echo "RESULT: MATCH — the ISO's shell is byte-identical to this checkout"
