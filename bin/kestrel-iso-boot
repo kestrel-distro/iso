@@ -234,10 +234,19 @@ machine_opts="q35,accel=kvm"
 mem_args=()
 case "$GPU_MODE" in
   off | "")
+    # A log-only test run needs no host window: the guest still gets its
+    # virtual adapter and renders internally, so nothing appears on the
+    # desktop and no keyboard or mouse is ever taken.
+    if [[ ${KESTREL_VM_HEADLESS:-0} == 1 ]]; then
+      vga_device="virtio-vga"
+      if [[ -n ${KESTREL_VM_RES:-} ]]; then
+        vga_device="virtio-vga,xres=${KESTREL_VM_RES%%x*},yres=${KESTREL_VM_RES##*x}"
+      fi
+      display_args=(-device "$vga_device" -display none)
     # A plain VGA adapter (bochs) renders through llvmpipe with linear scanout,
     # which is the reliable path for a software Wayland session in QEMU when
     # the host's GL cannot back virtio-gpu-gl.
-    if [[ -n ${KESTREL_VM_VGA:-} ]]; then
+    elif [[ -n ${KESTREL_VM_VGA:-} ]]; then
       display_args=(-vga "$KESTREL_VM_VGA" -display "gtk,grab-on-hover=$grab_opt,show-cursor=on")
     elif [[ ${KESTREL_VM_GL:-0} == 1 ]]; then
       display_args=(-device virtio-vga-gl -display "gtk,gl=on,grab-on-hover=$grab_opt,show-cursor=on")
